@@ -136,3 +136,26 @@ skills:
   context_window: 8192
   # Seconds an approved skill script may run.
   script_timeout: 120
+
+# Reminders on your phone, even when the laptop is off (free ntfy app).
+# Settings → Phone reminders sets this up; see README "Phone reminders".
+phone:
+  enabled: false
+  server: "https://ntfy.sh"   # or your own ntfy server
+  topic: ""                   # private name the phone app subscribes to (made for you)
+  token: ""                   # optional access token
+  # backup = phone rings only if the laptop could not show the reminder
+  # always = phone rings at the due time too
+  mode: backup
+  grace_minutes: 2
+
+# Your own documents (folders / files) that Ultron reads to answer questions.
+knowledge:
+  enabled: true
+  auto_use: true          # search your documents for every question
+  max_passages: 4
+  max_chars: 3500
+  context_window: 8192
+  rescan_minutes: 30      # pick up changed files; 0 = only when you ask
+  max_file_mb: 25
+  ocr_images: false       # read text from photos/scans (slow)

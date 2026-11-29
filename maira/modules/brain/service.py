@@ -24,6 +24,8 @@ from maira.modules.brain.context import (
 )
 from maira.modules.brain.conversation import ConversationSession
 from maira.modules.brain.streaming import TokenStreamer
+from maira.modules.knowledge_base.chat import KnowledgeChat
+from maira.modules.knowledge_base.service import KnowledgeContext, KnowledgeService
 from maira.modules.memory.worker import MemoryWorker
 from maira.modules.planner.briefing import BriefingService
 from maira.modules.planner.chat import PlannerChat
@@ -66,6 +68,7 @@ class BrainService(Brain):
     planner: Planner | None = None,
     briefing: BriefingService | None = None,
     skills: SkillService | None = None,
+    knowledge: KnowledgeService | None = None,
   ) -> None:
     self._llm = llm
     self._repo = repository
@@ -87,6 +90,8 @@ class BrainService(Brain):
       PlannerChat(planner, briefing or BriefingService(planner, automation)) if planner is not None else None
     )
     self._skills = skills
+    self._knowledge = knowledge
+    self._knowledge_chat = KnowledgeChat(knowledge) if knowledge is not None else None
     if skills is not None:
       skills.set_notifier(self.announce)  # "skills installed" arrives later in chat
     # One message at a time: chat, voice and announcements share one session.
@@ -140,25 +145,21 @@ class BrainService(Brain):
     # could be misread as "remind me…", "install skill…", or a desktop command.
     intent_text = visible_text(cleaned)
 
+    # Knowledge base: "add C:\Docs to knowledge", "my documents", "ask docs …".
+    # Before skills: "<folder> ko knowledge me add karo" would read as a skill install.
+    ask_docs: str | None = None
+    if self._knowledge_chat is not None:
+      handled, ask_docs = self._try_knowledge_command(intent_text)
+      if handled:
+        return
+
     # Skills: "install skill owner/repo", "my skills", and yes/no to running a skill script.
-    if self._skills is not None and self._try_skill_command(intent_text, voice=voice):
+    if ask_docs is None and self._skills is not None and self._try_skill_command(intent_text, voice=voice):
       return
 
-    # Tasks and notes ("add task …", "what's pending", "done 2") — works by voice too.
-    if self._planner_chat is not None and self._try_planner_from_chat(intent_text):
+    # "ask docs …" is a question, never a task / reminder / desktop command.
+    if ask_docs is None and self._try_commands(intent_text, voice=voice):
       return
-
-    # Timed reminders ("remind me in 10 minutes to …") — chat and voice.
-    if self._automation is not None:
-      if self._try_schedule_from_chat(intent_text):
-        return
-
-    # Immediate desktop OS control (open / type / click / hotkey / play).
-    if not voice:
-      if self._desktop is None:
-        logger.warning("Desktop controller not wired — play/open commands will use LLM only")
-      elif self._try_desktop_from_chat(intent_text):
-        return
 
     skill: SkillContext | None = None
     if self._skills is not None:
@@ -167,6 +168,12 @@ class BrainService(Brain):
         self._reply_locally(cleaned, self._skills.unknown_reply(found))
         return
       skill = found
+
+    # Passages from the user's own documents that help answer this message.
+    knowledge = self._knowledge_context(ask_docs or intent_text, explicit=ask_docs is not None, voice=voice)
+    if ask_docs is not None and knowledge is None:
+      self._reply_locally(cleaned, self._nothing_in_documents(ask_docs))
+      return
 
     model_name = getattr(self._llm, "model", "") or ""
     trace = current_trace() or begin_trace(model=model_name)
@@ -212,6 +219,13 @@ class BrainService(Brain):
       llm_options["num_ctx"] = self._skills.context_window
       self._bus.publish("skill.used", {"name": skill.skill.name, "explicit": skill.explicit})
 
+    if knowledge is not None and self._knowledge is not None:
+      system_prompt = f"{system_prompt}\n\n{knowledge.prompt}"
+      llm_options["num_ctx"] = max(int(llm_options.get("num_ctx", 0)), self._knowledge.context_window)
+      self._bus.publish(
+        "knowledge.used", {"sources": [p.citation for p in knowledge.passages], "explicit": ask_docs is not None}
+      )
+
     trace.mark("context_done")
 
     llm_messages = self._build_llm_messages(
@@ -246,6 +260,10 @@ class BrainService(Brain):
       return
 
     full_response = "".join(chunks)
+    if knowledge is not None and not voice and full_response.strip():
+      sources = f"\n\n{knowledge.sources_line}"
+      self._streamer.publish_token(sources)
+      full_response += sources
     if skill is not None and self._skills is not None:
       offer = self._skills.after_reply(skill, full_response)
       if offer:
@@ -287,6 +305,54 @@ class BrainService(Brain):
       self._bus.publish("briefing.requested", {"speech": reply.speech})
     logger.info("Planner from chat: {}", reply.text.splitlines()[0])
     return True
+
+  def _try_commands(self, intent_text: str, *, voice: bool) -> bool:
+    # Tasks and notes ("add task …", "what's pending", "done 2") — works by voice too.
+    if self._planner_chat is not None and self._try_planner_from_chat(intent_text):
+      return True
+
+    # Timed reminders ("remind me in 10 minutes to …") — chat and voice.
+    if self._automation is not None and self._try_schedule_from_chat(intent_text):
+      return True
+
+    # Immediate desktop OS control (open / type / click / hotkey / play).
+    if not voice:
+      if self._desktop is None:
+        logger.warning("Desktop controller not wired — play/open commands will use LLM only")
+      elif self._try_desktop_from_chat(intent_text):
+        return True
+    return False
+
+  def _try_knowledge_command(self, cleaned: str) -> tuple[bool, str | None]:
+    """(handled, question to answer from the documents)."""
+    assert self._knowledge_chat is not None
+    try:
+      reply = self._knowledge_chat.handle(cleaned)
+    except Exception:  # noqa: BLE001
+      logger.exception("Knowledge command failed; falling back to the LLM")
+      return False, None
+    if reply is None:
+      return False, None
+    if reply.ask is not None:
+      return False, reply.ask
+    self._reply_locally(cleaned, reply.text)
+    self._bus.publish("knowledge.changed", None)
+    return True, None
+
+  def _knowledge_context(self, question: str, *, explicit: bool, voice: bool) -> KnowledgeContext | None:
+    if self._knowledge is None:
+      return None
+    try:
+      return self._knowledge.context_for(question, explicit=explicit, voice=voice)
+    except Exception:  # noqa: BLE001 — a broken index must never break chat
+      logger.exception("Knowledge search failed")
+      return None
+
+  def _nothing_in_documents(self, question: str) -> str:
+    assert self._knowledge is not None
+    if not self._knowledge.sources():
+      return self._knowledge.describe()
+    return f'I couldn\'t find anything about "{question}" in your documents.'
 
   def _try_skill_command(self, cleaned: str, *, voice: bool) -> bool:
     assert self._skills is not None

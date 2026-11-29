@@ -58,6 +58,8 @@ class SettingsActions:
   logs_dir: Path | None = None
   live: dict[str, Callable[[Any], None]] = field(default_factory=dict)  # path -> apply now
   skills: Any = None  # SkillService: the Skills page lists and installs skills
+  phone: Any = None  # PhoneReminderSync: test push, status
+  knowledge: Any = None  # KnowledgeService: the Knowledge page lists and adds sources
 
 
 def _muted(text: str) -> QLabel:
@@ -170,13 +172,15 @@ class LiveSettingsScreen(QWidget):
 
     extra = {
       "skills": self._skills_tools,
+      "phone": self._phone_tools,
+      "knowledge": self._knowledge_tools,
       "voice": self._voice_tools,
       "ai": self._ai_tools,
       "developer": self._developer_tools,
       "status": self._status_panel,
     }.get(key)
-    if key == "skills" and extra is not None:
-      layout.addWidget(extra())  # the skill list first, options below
+    if key in ("skills", "knowledge") and extra is not None:
+      layout.addWidget(extra())  # the list first, options below
       extra = None
 
     fields = fields_for(key)
@@ -311,6 +315,10 @@ class LiveSettingsScreen(QWidget):
     self._refresh_visibility()
     if f.path == "voice.tts.provider":
       self._refresh_install_state()
+    if f.path == "phone.enabled" and value and not str(self.config.get("phone.topic") or "").strip():
+      self.new_phone_topic()  # first time on: make a private topic
+    if f.path.startswith("phone."):
+      self._refresh_phone_state()
 
   def _refresh_visibility(self) -> None:
     for path, (label, widget, help_label) in self._rows.items():
@@ -461,6 +469,106 @@ class LiveSettingsScreen(QWidget):
 
     self.skills_panel = SkillsPanel(self.actions.skills)
     return self.skills_panel
+
+  # --- Phone reminders ----------------------------------------------------------------------
+
+  def _phone_tools(self) -> QWidget:
+    card = QFrame()
+    card.setObjectName("Card")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(20, 16, 20, 16)
+    layout.setSpacing(10)
+    steps = QLabel(
+      "<b>Set up your phone (2 minutes):</b><br>"
+      "1. Install the free <b>ntfy</b> app (Play Store / App Store).<br>"
+      "2. Turn on <b>Send reminders to my phone</b> above — a private topic is made for you.<br>"
+      "3. In the app tap <b>+</b> → <b>Subscribe to topic</b> → type the topic shown above "
+      "(use another server only if you changed it here).<br>"
+      "4. Click <b>Send test to phone</b>. Android: allow ntfy to show notifications and to "
+      "run in the background (battery → unrestricted)."
+    )
+    steps.setWordWrap(True)
+    steps.setTextFormat(Qt.TextFormat.RichText)
+    layout.addWidget(steps)
+    row = QHBoxLayout()
+    self.phone_test_btn = QPushButton("Send test to phone")
+    self.phone_test_btn.setObjectName("GhostButton")
+    self.phone_test_btn.clicked.connect(self._phone_test)
+    row.addWidget(self.phone_test_btn)
+    copy = QPushButton("Copy topic")
+    copy.setObjectName("GhostButton")
+    copy.clicked.connect(self._copy_topic)
+    row.addWidget(copy)
+    fresh = QPushButton("New private topic")
+    fresh.setObjectName("GhostButton")
+    fresh.clicked.connect(self.new_phone_topic)
+    row.addWidget(fresh)
+    row.addStretch(1)
+    layout.addLayout(row)
+    self.phone_state = _muted("")
+    layout.addWidget(self.phone_state)
+    layout.addWidget(_muted(
+      "Reminders up to 3 days ahead wait on the ntfy server; later ones are sent there as their "
+      "day comes near (Ultron must run at least once in those 3 days). The reminder text goes "
+      "through the ntfy server — use your own server for full privacy."
+    ))
+    self._refresh_phone_state()
+    return card
+
+  def new_phone_topic(self) -> None:
+    from maira.infrastructure.notifications.ntfy import new_topic  # noqa: PLC0415
+
+    topic = new_topic()
+    self.config.set("phone.topic", topic)
+    widget = self._widgets.get("phone.topic")
+    if isinstance(widget, QLineEdit):
+      widget.setText(topic)
+    live = self.actions.live.get("phone.topic")
+    if live is not None:
+      live(topic)
+    self._refresh_phone_state()
+
+  def _copy_topic(self) -> None:
+    from PySide6.QtGui import QGuiApplication  # noqa: PLC0415
+
+    topic = str(self.config.get("phone.topic") or "")
+    if topic:
+      QGuiApplication.clipboard().setText(topic)
+      self.phone_state.setText(f"Copied: {topic}")
+
+  def _phone_test(self) -> None:
+    if self.actions.phone is None:
+      self.phone_state.setText("Phone reminders are available when Ultron runs normally.")
+      return
+    self.phone_test_btn.setEnabled(False)
+    self.phone_state.setText("Sending…")
+    phone = self.actions.phone
+    self._in_background(phone.send_test, self._phone_test_done)
+
+  def _phone_test_done(self, result, error: str) -> None:
+    self.phone_test_btn.setEnabled(True)
+    if error:
+      self.phone_state.setText(f"✗ Could not send: {error}")
+    elif result is not None and result.ok:
+      self.phone_state.setText("✓ Sent — it should appear on your phone in a few seconds.")
+    else:
+      self.phone_state.setText(f"✗ Could not send: {result.detail if result else 'unknown error'}")
+
+  def _refresh_phone_state(self) -> None:
+    if not hasattr(self, "phone_state") or self.actions.phone is None:
+      return
+    ok, detail = self.actions.phone.status()
+    self.phone_state.setText(f"{'●' if ok else '○'} {detail}")
+
+  # --- Knowledge -----------------------------------------------------------------------------
+
+  def _knowledge_tools(self) -> QWidget:
+    if self.actions.knowledge is None:
+      return _muted("Your documents are available when Ultron runs normally (and Use my documents is on).")
+    from maira.ui.prototype.screens.knowledge_panel import KnowledgePanel  # noqa: PLC0415
+
+    self.knowledge_panel = KnowledgePanel(self.actions.knowledge)
+    return self.knowledge_panel
 
   # --- AI: models from Ollama --------------------------------------------------------------
 
