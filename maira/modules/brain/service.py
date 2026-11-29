@@ -26,6 +26,7 @@ from maira.modules.brain.conversation import ConversationSession
 from maira.modules.brain.streaming import TokenStreamer
 from maira.modules.knowledge_base.chat import KnowledgeChat
 from maira.modules.knowledge_base.service import KnowledgeContext, KnowledgeService
+from maira.modules.manual import HelpChat, ManualContext, ManualService
 from maira.modules.memory.worker import MemoryWorker
 from maira.modules.planner.briefing import BriefingService
 from maira.modules.planner.chat import PlannerChat
@@ -69,6 +70,7 @@ class BrainService(Brain):
     briefing: BriefingService | None = None,
     skills: SkillService | None = None,
     knowledge: KnowledgeService | None = None,
+    manual: ManualService | None = None,
   ) -> None:
     self._llm = llm
     self._repo = repository
@@ -92,6 +94,8 @@ class BrainService(Brain):
     self._skills = skills
     self._knowledge = knowledge
     self._knowledge_chat = KnowledgeChat(knowledge) if knowledge is not None else None
+    self._manual = manual
+    self._help_chat = HelpChat(manual) if manual is not None else None
     if skills is not None:
       skills.set_notifier(self.announce)  # "skills installed" arrives later in chat
     # One message at a time: chat, voice and announcements share one session.
@@ -153,6 +157,13 @@ class BrainService(Brain):
       if handled:
         return
 
+    # "help", "what can you do", "help phone reminders" — straight from the manual.
+    if ask_docs is None and self._help_chat is not None:
+      help_reply = self._help_chat.handle(intent_text)
+      if help_reply is not None:
+        self._reply_locally(cleaned, help_reply)
+        return
+
     # Skills: "install skill owner/repo", "my skills", and yes/no to running a skill script.
     if ask_docs is None and self._skills is not None and self._try_skill_command(intent_text, voice=voice):
       return
@@ -168,6 +179,9 @@ class BrainService(Brain):
         self._reply_locally(cleaned, self._skills.unknown_reply(found))
         return
       skill = found
+
+    # Questions about Ultron itself ("phone reminder kaise lagaun?") use its own manual.
+    manual = self._manual_context(intent_text, voice=voice) if ask_docs is None else None
 
     # Passages from the user's own documents that help answer this message.
     knowledge = self._knowledge_context(ask_docs or intent_text, explicit=ask_docs is not None, voice=voice)
@@ -218,6 +232,11 @@ class BrainService(Brain):
       # Ollama's default context (2048–4096 tokens) would silently cut the skill off.
       llm_options["num_ctx"] = self._skills.context_window
       self._bus.publish("skill.used", {"name": skill.skill.name, "explicit": skill.explicit})
+
+    if manual is not None:
+      system_prompt = f"{system_prompt}\n\n{manual.prompt}"
+      llm_options["num_ctx"] = max(int(llm_options.get("num_ctx", 0)), 8192)
+      self._bus.publish("manual.used", {"sections": list(manual.titles)})
 
     if knowledge is not None and self._knowledge is not None:
       system_prompt = f"{system_prompt}\n\n{knowledge.prompt}"
@@ -338,6 +357,15 @@ class BrainService(Brain):
     self._reply_locally(cleaned, reply.text)
     self._bus.publish("knowledge.changed", None)
     return True, None
+
+  def _manual_context(self, question: str, *, voice: bool) -> ManualContext | None:
+    if self._manual is None:
+      return None
+    try:
+      return self._manual.context_for(question, voice=voice)
+    except Exception:  # noqa: BLE001 — help must never break chat
+      logger.exception("Manual lookup failed")
+      return None
 
   def _knowledge_context(self, question: str, *, explicit: bool, voice: bool) -> KnowledgeContext | None:
     if self._knowledge is None:

@@ -48,6 +48,7 @@ from maira.modules.memory.service import MemoryService
 from maira.modules.memory.worker import MemoryWorker
 from maira.modules.knowledge_base.service import KnowledgeService
 from maira.modules.knowledge_base.store import KnowledgeStore
+from maira.modules.manual import ManualService
 from maira.modules.notifications.phone import (
   PhoneConfig,
   PhoneMirroredAutomation,
@@ -215,6 +216,12 @@ def _register_services(container: Container, settings: Settings, lifecycle: Life
   memory, encoder = _build_memory_service(settings, memory_repository)
   container.register_instance("memory", memory)
   container.register_instance("knowledge", _build_knowledge_service(settings, encoder))
+  # Ultron's own manual (docs/ULTRON_MANUAL.md + the Settings screen), with live values.
+  from maira.app.user_config import UserConfig  # noqa: PLC0415
+
+  manual = ManualService(config=UserConfig)
+  container.register_instance("manual", manual)
+  lifecycle.on_shutdown(manual.close)
 
   memory_worker = MemoryWorker(
     memory if settings.memory.background_encoding else None,
@@ -266,6 +273,7 @@ def _register_services(container: Container, settings: Settings, lifecycle: Life
       briefing=container.resolve("briefing"),
       skills=container.resolve("skills"),
       knowledge=container.resolve("knowledge") if settings.knowledge.enabled else None,
+      manual=container.resolve("manual"),
     )
 
   container.register("brain", brain_factory)
