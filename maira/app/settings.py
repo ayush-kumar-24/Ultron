@@ -119,6 +119,28 @@ class SkillSettings:
 
 
 @dataclass(frozen=True)
+class PhoneSettings:
+  enabled: bool  # also schedule reminders on the ntfy phone app
+  server: str  # ntfy server, https://ntfy.sh or your own
+  topic: str  # private topic the phone subscribes to
+  token: str  # optional access token (reserved topic / own server)
+  mode: str  # backup = only if the laptop could not show it | always
+  grace_minutes: int  # backup mode: phone rings this long after the due time
+
+
+@dataclass(frozen=True)
+class KnowledgeSettings:
+  enabled: bool
+  auto_use: bool  # look in your documents for every question
+  max_passages: int  # passages added to the prompt
+  max_chars: int  # characters of document text added to the prompt
+  context_window: int  # Ollama num_ctx while documents are in the prompt
+  rescan_minutes: int  # re-read changed files this often (0 = only on request)
+  max_file_mb: int  # bigger files are skipped
+  ocr_images: bool  # read text from images (slow)
+
+
+@dataclass(frozen=True)
 class Settings:
   app: AppSettings
   paths: PathSettings
@@ -133,6 +155,12 @@ class Settings:
   tasks: TaskSettings
   skills: SkillSettings = field(
     default_factory=lambda: SkillSettings(True, True, 6000, 8192, 120)
+  )
+  phone: PhoneSettings = field(
+    default_factory=lambda: PhoneSettings(False, "https://ntfy.sh", "", "", "backup", 2)
+  )
+  knowledge: KnowledgeSettings = field(
+    default_factory=lambda: KnowledgeSettings(True, True, 4, 3500, 8192, 30, 25, False)
   )
 
   @property
@@ -157,6 +185,8 @@ def load_settings() -> Settings:
   briefing_raw = merged.get("briefing", {})
   tasks_raw = merged.get("tasks", {})
   skills_raw = merged.get("skills", {})
+  phone_raw = merged.get("phone", {}) or {}
+  knowledge_raw = merged.get("knowledge", {}) or {}
   stt_raw = voice_raw.get("stt", {}) if isinstance(voice_raw.get("stt"), dict) else {}
   tts_raw = voice_raw.get("tts", {}) if isinstance(voice_raw.get("tts"), dict) else {}
   behavior_raw = voice_raw.get("behavior", {}) if isinstance(voice_raw.get("behavior"), dict) else {}
@@ -273,5 +303,23 @@ def load_settings() -> Settings:
       max_chars=max(1000, int(skills_raw.get("max_chars", 6000))),
       context_window=max(2048, int(skills_raw.get("context_window", 8192))),
       script_timeout=max(5, int(skills_raw.get("script_timeout", 120))),
+    ),
+    phone=PhoneSettings(
+      enabled=bool(phone_raw.get("enabled", False)),
+      server=str(phone_raw.get("server") or "https://ntfy.sh").strip(),
+      topic=str(phone_raw.get("topic") or "").strip(),
+      token=str(phone_raw.get("token") or "").strip(),
+      mode="always" if str(phone_raw.get("mode", "backup")) == "always" else "backup",
+      grace_minutes=max(0, int(phone_raw.get("grace_minutes", 2))),
+    ),
+    knowledge=KnowledgeSettings(
+      enabled=bool(knowledge_raw.get("enabled", True)),
+      auto_use=bool(knowledge_raw.get("auto_use", True)),
+      max_passages=max(1, int(knowledge_raw.get("max_passages", 4))),
+      max_chars=max(500, int(knowledge_raw.get("max_chars", 3500))),
+      context_window=max(2048, int(knowledge_raw.get("context_window", 8192))),
+      rescan_minutes=max(0, int(knowledge_raw.get("rescan_minutes", 30))),
+      max_file_mb=max(1, int(knowledge_raw.get("max_file_mb", 25))),
+      ocr_images=bool(knowledge_raw.get("ocr_images", False)),
     ),
   )

@@ -60,6 +60,21 @@ def status_rows(container: Container) -> list[tuple[str, bool, str]]:
   else:
     rows.append(("Notifications", has_backend, "Windows pop-ups on" if has_backend else "shown inside the app only"))
 
+  phone = _optional(container, "phone")
+  if phone is not None:
+    ok, detail = phone.status()
+    rows.append(("Phone reminders", ok, detail))
+
+  knowledge = _optional(container, "knowledge")
+  if knowledge is not None:
+    docs, chunks = knowledge.store.totals()
+    sources = len(knowledge.sources())
+    rows.append((
+      "Knowledge",
+      bool(sources),
+      f"{sources} source(s), {docs} file(s), {chunks} passages" if sources else "empty — Settings → Knowledge",
+    ))
+
   autostart = _optional(container, "autostart")
   if autostart is not None and autostart.is_supported():
     on = autostart.is_enabled()
@@ -114,6 +129,21 @@ def build_settings_actions(
                       ("context_window", int), ("script_timeout", int)):
       live[f"skills.{key}"] = lambda value, key=key, cast=cast: setattr(skills, key, cast(value))
 
+  phone = _optional(container, "phone")
+  if phone is not None:
+    # Phone settings apply at once; each change resyncs what is on the phone.
+    casts = {"enabled": bool, "mode": str, "grace_minutes": int, "topic": str, "server": str, "token": str}
+    for key, cast in casts.items():
+      live[f"phone.{key}"] = lambda value, key=key, cast=cast: phone.update(
+        **{key: cast(value).strip() if cast is str else cast(value)}
+      )
+  knowledge = _optional(container, "knowledge")
+  if knowledge is not None:
+    for key, cast in (("auto_use", bool), ("max_passages", int), ("max_chars", int),
+                      ("context_window", int), ("rescan_minutes", int), ("max_file_mb", int),
+                      ("ocr_images", bool)):
+      live[f"knowledge.{key}"] = lambda value, key=key, cast=cast: setattr(knowledge, key, cast(value))
+
   def set_autostart(on: bool) -> bool:
     if autostart is None:
       return False
@@ -137,4 +167,6 @@ def build_settings_actions(
     logs_dir=logs_dir(),
     live=live,
     skills=skills,
+    phone=phone,
+    knowledge=knowledge,
   )

@@ -32,6 +32,8 @@ pip install -e ".[desktop]"
 - **Automations** — schedule from chat (`remind me in 2 minutes`, `open youtube at 9pm`)
 - **Runs in the background** — closing the window hides Ultron to the system tray; reminders keep firing. Quit from the tray menu.
 - **Reminder pop-ups** — Windows notifications with **Done** / **Snooze** (10 min) buttons; missed reminders say when they were due
+- **Phone reminders** — every reminder also waits on a push server and reaches the free ntfy app on your phone, even when the laptop is off, asleep or Ultron is closed (see below)
+- **Knowledge base** — add your folders and files (PDF, Word, PowerPoint, Excel, text, Markdown, code); ask normally and Ultron answers from them and names the file it used (see below)
 - **Desktop control** — short commands (`play teri deewani`, `open notepad and type hello`)
 
 ## Background mode
@@ -60,6 +62,59 @@ stored, so new defaults still reach you.
 | System status | Ollama, voice, speech recognition, microphone, notifications, Start with Windows |
 
 Changes that need a restart show a **Restart now** bar.
+
+## Phone reminders (even when the laptop is off)
+
+Turn it on in **Settings → Phone reminders**:
+
+1. Install the free **ntfy** app on your phone (Android Play Store / iPhone App Store).
+2. Switch on **Send reminders to my phone** — Ultron makes a private topic name for you.
+3. In the ntfy app: **+** → **Subscribe to topic** → type that topic (server: ntfy.sh).
+4. Click **Send test to phone**. On Android allow ntfy notifications and set its battery use to *unrestricted*.
+
+How it works: when a reminder is created (chat, voice, a timed task, a snooze), Ultron also
+schedules it on the ntfy server, which delivers it at the right time on its own — the laptop
+does not need to be on then.
+
+| Mode | What happens |
+|---|---|
+| **Only if the laptop can't show it** (default) | The phone push is set 2 minutes after the due time. If Ultron shows the reminder on the laptop first, it cancels the phone push — so the phone rings only when the laptop is off / asleep / Ultron is closed. |
+| **Always** | The phone rings at the due time, as well as the laptop. |
+
+Finishing or deleting a task, deleting or pausing a reminder, or turning the feature off cancels
+the phone push. Daily/weekly reminders are scheduled for each day ahead.
+
+Limits: ntfy.sh keeps a scheduled message for up to **3 days**, so a reminder further away is
+sent to the server once it is within 3 days — Ultron needs to run at least once in that window
+(set `phone.server` to your own ntfy server to raise the limit). The reminder text passes through
+the ntfy server; the topic name works like a password, so keep it private (or use your own
+server / an access token). Settings live under `phone:` in the config.
+
+## Knowledge base (your documents)
+
+Add folders or files in **Settings → Knowledge**, or in chat:
+
+```
+add C:\Users\Ayush\Documents\Office to knowledge
+knowledge add D:\Insurance\car-policy.pdf
+C:\Notes ko knowledge me add karo
+```
+
+Then just ask — "when does my rent agreement end?", "car insurance ka policy number kya hai?".
+When your documents really match the question, the best passages go into the prompt and the reply
+ends with `📄 Sources: rent agreement.pdf (page 2)`. Small talk never pulls documents in.
+
+- **Ask only your documents:** `ask docs what is the security deposit?`, `/docs …`,
+  `mere documents me … `, `according to my documents …`
+- **Search without the AI:** `search docs passport number`
+- **Manage:** `my documents` (list), `reindex knowledge`, `knowledge remove 2`
+- **Reads:** PDF (every page; scans too with *Read text from images*), Word `.docx`, PowerPoint
+  `.pptx`, Excel `.xlsx`, `.txt`, Markdown, CSV/JSON/YAML, HTML and code files. Hindi works.
+- **Stays up to date:** a background thread re-reads only changed files every 30 minutes
+  (`knowledge.rescan_minutes`) and drops deleted ones; hidden folders, `node_modules`, `.git`,
+  virtual environments and files over 25 MB are skipped.
+- **Private:** everything is indexed on this PC in `data/knowledge.db` (delete it to start over).
+  Search is full-text (SQLite FTS5); with the memory extras installed it also ranks by meaning.
 
 ## Skills from any GitHub repo
 

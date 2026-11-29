@@ -46,6 +46,14 @@ from maira.modules.desktop_controller.service import DesktopControllerService
 from maira.modules.memory.policy import MemoryPolicy
 from maira.modules.memory.service import MemoryService
 from maira.modules.memory.worker import MemoryWorker
+from maira.modules.knowledge_base.service import KnowledgeService
+from maira.modules.knowledge_base.store import KnowledgeStore
+from maira.modules.notifications.phone import (
+  PhoneConfig,
+  PhoneMirroredAutomation,
+  PhonePushStore,
+  PhoneReminderSync,
+)
 from maira.modules.notifications.service import NotificationService
 from maira.modules.planner.briefing import Briefing, BriefingService
 from maira.modules.skills.service import SkillService
@@ -87,7 +95,9 @@ def _resolve_chroma_path(settings: Settings) -> Path:
   return project_root() / configured
 
 
-def _build_memory_service(settings: Settings, memory_repository: MemoryRepository) -> MemoryService:
+def _build_memory_service(
+  settings: Settings, memory_repository: MemoryRepository
+) -> tuple[MemoryService, SentenceTransformerEncoder | None]:
   encoder = None
   vector_store = None
   try:
@@ -104,7 +114,26 @@ def _build_memory_service(settings: Settings, memory_repository: MemoryRepositor
     encoder = None
     vector_store = None
 
-  return MemoryService(memory_repository, encoder=encoder, vector_store=vector_store)
+  return MemoryService(memory_repository, encoder=encoder, vector_store=vector_store), encoder
+
+
+def _build_knowledge_service(settings: Settings, encoder) -> KnowledgeService:
+  """Your documents, indexed in data/knowledge.db (delete that file to start over)."""
+  store = KnowledgeStore(SqliteStorage(data_dir() / "knowledge.db"))
+  knowledge = settings.knowledge
+  return KnowledgeService(
+    store,
+    enabled=knowledge.enabled,
+    auto_use=knowledge.auto_use,
+    max_passages=knowledge.max_passages,
+    max_chars=knowledge.max_chars,
+    context_window=knowledge.context_window,
+    rescan_minutes=knowledge.rescan_minutes,
+    max_file_mb=knowledge.max_file_mb,
+    ocr_images=knowledge.ocr_images,
+    # With the memory extras installed, search also understands meaning.
+    encoder=encoder,
+  )
 
 
 def _register_services(container: Container, settings: Settings, lifecycle: Lifecycle) -> None:
@@ -125,8 +154,24 @@ def _register_services(container: Container, settings: Settings, lifecycle: Life
   container.register_instance("note_repository", note_repository)
   container.register_instance("memory_repository", memory_repository)
   container.register_instance("automation_repository", automation_repository)
-  automation = AutomationService(automation_repository)
+  # Every reminder change is mirrored to the phone (when Phone reminders is on).
+  automation = PhoneMirroredAutomation(AutomationService(automation_repository))
   container.register_instance("automation", automation)
+  phone = PhoneReminderSync(
+    automation,
+    PhonePushStore(storage),
+    PhoneConfig(
+      enabled=settings.phone.enabled,
+      server=settings.phone.server,
+      topic=settings.phone.topic,
+      token=settings.phone.token,
+      mode=settings.phone.mode,
+      grace_minutes=settings.phone.grace_minutes,
+    ),
+    local_tz=LOCAL_TZ,
+  )
+  automation.attach(phone)
+  container.register_instance("phone", phone)
   # Every task change (chat, voice, Tasks screen) keeps its reminder in sync.
   container.register_instance(
     "planner",
@@ -167,8 +212,9 @@ def _register_services(container: Container, settings: Settings, lifecycle: Life
     allow_input=settings.desktop.allow_input,
   )
   container.register_instance("desktop", desktop)
-  memory = _build_memory_service(settings, memory_repository)
+  memory, encoder = _build_memory_service(settings, memory_repository)
   container.register_instance("memory", memory)
+  container.register_instance("knowledge", _build_knowledge_service(settings, encoder))
 
   memory_worker = MemoryWorker(
     memory if settings.memory.background_encoding else None,
@@ -180,6 +226,14 @@ def _register_services(container: Container, settings: Settings, lifecycle: Life
   container.register_instance("memory_worker", memory_worker)
 
   lifecycle.on_shutdown(storage.close)
+  # Registered after storage.close, so these stop first (shutdown runs in reverse).
+  phone.start()
+  lifecycle.on_shutdown(phone.stop)
+  knowledge = container.resolve("knowledge")
+  lifecycle.on_shutdown(knowledge.store.close)
+  if settings.knowledge.enabled:
+    knowledge.start()  # background indexing + re-checking changed files
+    lifecycle.on_shutdown(knowledge.stop)
 
   def llm_factory() -> OllamaClient:
     client = OllamaClient(
@@ -211,6 +265,7 @@ def _register_services(container: Container, settings: Settings, lifecycle: Life
       planner=container.resolve("planner"),
       briefing=container.resolve("briefing"),
       skills=container.resolve("skills"),
+      knowledge=container.resolve("knowledge") if settings.knowledge.enabled else None,
     )
 
   container.register("brain", brain_factory)
