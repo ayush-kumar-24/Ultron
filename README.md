@@ -4,7 +4,25 @@ Offline-first personal AI operating system for Windows (Python / PySide6 + Ollam
 
 Formerly developed as Maira — product name is now **Ultron**.
 
-## Quick start
+## Install on Windows (one click, free)
+
+1. Download Ultron: on GitHub click **Code → Download ZIP**, then right-click the ZIP →
+   **Extract All** (for example into `Documents\Ultron`). Or `git clone` it.
+2. Double-click **`Install Ultron.bat`** in that folder. If Windows shows a security warning,
+   click **Run** (or **More info → Run anyway**) — the script is plain text you can read first.
+3. Answer two questions (voice: yes/no, smarter memory: yes/no) and wait 10-30 minutes.
+
+It installs, for free and without admin rights: Python 3.12 (if missing), Ultron's own Python
+environment in `.venv`, Ollama and the `llama3.2` model (about 2 GB), then puts an **Ultron**
+icon on the Desktop and in the Start menu and starts Ultron. From then on: **double-click the
+Ultron icon** (no black console window). Running the installer again repairs or updates.
+
+To update later, double-click **`Update Ultron.bat`**: it downloads the newest version (or
+runs `git pull`), keeps your `data` folder, settings and voices, and restarts Ultron.
+
+Needs Windows 10/11 and about 5 GB free disk space; 8 GB RAM or more is recommended.
+
+## Quick start (developers)
 
 ```bash
 cd Ultron   # or your local folder
@@ -33,6 +51,7 @@ pip install -e ".[desktop]"
 - **Runs in the background** — closing the window hides Ultron to the system tray; reminders keep firing. Quit from the tray menu.
 - **Reminder pop-ups** — Windows notifications with **Done** / **Snooze** (10 min) buttons; missed reminders say when they were due
 - **Phone reminders** — every reminder also waits on a push server and reaches the free ntfy app on your phone, even when the laptop is off, asleep or Ultron is closed (see below)
+- **Knows itself** — ask Ultron about any feature or setting ("phone reminder kaise lagaun?", "where do I change the voice?", `help`, `help briefing`); it answers from its own manual, [docs/ULTRON_MANUAL.md](docs/ULTRON_MANUAL.md), and the Settings screen, including what each setting is set to now
 - **Knowledge base** — add your folders and files (PDF, Word, PowerPoint, Excel, text, Markdown, code); ask normally and Ultron answers from them and names the file it used (see below)
 - **Desktop control** — short commands (`play teri deewani`, `open notepad and type hello`)
 
@@ -183,6 +202,20 @@ voice:
     reference_audio: "C:/Users/you/voice.wav"   # chatterbox: optional voice sample
     speaker: Divya              # indic_parler
 ```
+
+## Ultron's own manual
+
+Ultron answers questions about itself from [docs/ULTRON_MANUAL.md](docs/ULTRON_MANUAL.md)
+(one `##` section per feature) plus the Settings screen's own list of controls, so the settings
+part is always current and shows today's values (secrets such as tokens are hidden).
+
+- `help` / `what can you do` / `tum kya kya kar sakte ho` — overview, answered instantly without the AI.
+- `help <topic>` — that topic's section and its Settings page, e.g. `help phone reminders`.
+- Any other question about Ultron ("voice ka shortcut kya hai?") — the matching sections go into
+  the prompt and the AI answers from them. General questions never pull the manual in.
+
+When you add a feature, add or update its section in the manual. Tests fail if a keyboard
+shortcut, sidebar screen or Settings control is missing from it.
 
 ## Voice docs
 
