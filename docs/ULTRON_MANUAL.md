@@ -28,6 +28,12 @@ Ask "help <topic>" for any of these, e.g. "help phone reminders".
 
 ## Getting started and requirements
 
+- Easiest install (free, one click): download the Ultron folder (GitHub: Code → Download ZIP,
+  then Extract All) and double-click **Install Ultron.bat**. It installs Python, Ultron,
+  Ollama and the AI model, and puts an **Ultron** icon on the Desktop and in the Start menu.
+  After that, open Ultron every day by double-clicking that icon.
+- Update: double-click **Update Ultron.bat** (keeps your data, settings and voices).
+- If Windows shows a security warning for the .bat file: click Run (or More info → Run anyway).
 - Needs Windows 10/11, Python 3.10+, and Ollama with a model (default `llama3.2`):
   install Ollama from ollama.com, then run `ollama pull llama3.2`.
 - Start Ultron with `python -m maira`, or double-click `ultron.pyw` (no console window).

@@ -4,7 +4,25 @@ Offline-first personal AI operating system for Windows (Python / PySide6 + Ollam
 
 Formerly developed as Maira — product name is now **Ultron**.
 
-## Quick start
+## Install on Windows (one click, free)
+
+1. Download Ultron: on GitHub click **Code → Download ZIP**, then right-click the ZIP →
+   **Extract All** (for example into `Documents\Ultron`). Or `git clone` it.
+2. Double-click **`Install Ultron.bat`** in that folder. If Windows shows a security warning,
+   click **Run** (or **More info → Run anyway**) — the script is plain text you can read first.
+3. Answer two questions (voice: yes/no, smarter memory: yes/no) and wait 10-30 minutes.
+
+It installs, for free and without admin rights: Python 3.12 (if missing), Ultron's own Python
+environment in `.venv`, Ollama and the `llama3.2` model (about 2 GB), then puts an **Ultron**
+icon on the Desktop and in the Start menu and starts Ultron. From then on: **double-click the
+Ultron icon** (no black console window). Running the installer again repairs or updates.
+
+To update later, double-click **`Update Ultron.bat`**: it downloads the newest version (or
+runs `git pull`), keeps your `data` folder, settings and voices, and restarts Ultron.
+
+Needs Windows 10/11 and about 5 GB free disk space; 8 GB RAM or more is recommended.
+
+## Quick start (developers)
 
 ```bash
 cd Ultron   # or your local folder
